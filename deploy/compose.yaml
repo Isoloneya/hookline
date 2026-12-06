@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: hookline
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hookline"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      args:
+        TARGET: api
+    environment: &app-environment
+      DATABASE_URL: postgres://hookline:${POSTGRES_PASSWORD:?}@postgres:5432/hookline?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?}
+      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ..
+      args:
+        TARGET: worker
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
