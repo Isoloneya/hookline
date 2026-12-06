@@ -1,11 +1,24 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
+
+	"hookline/internal/event"
 )
+
+const maxBodyBytes = event.MaxPayloadBytes + 4096
+
+type Deps struct {
+	Logger *slog.Logger
+	Events *event.Service
+	Ready  func(context.Context) error
+}
 
 type statusRecorder struct {
 	http.ResponseWriter
@@ -17,13 +30,119 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-func NewHandler(logger *slog.Logger) http.Handler {
+func NewHandler(deps Deps) http.Handler {
+	server := &server{deps: deps}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	mux.HandleFunc("GET /health/live", server.live)
+	mux.HandleFunc("GET /health/ready", server.ready)
+	mux.HandleFunc("POST /api/v1/events", server.acceptEvent)
+	return logRequests(deps.Logger, mux)
+}
+
+type server struct {
+	deps Deps
+}
+
+func (s *server) live(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.deps.Ready(ctx); err != nil {
+		s.deps.Logger.Error("readiness check failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "not_ready", "dependency is unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type eventRequest struct {
+	Type           string          `json:"type"`
+	Payload        json.RawMessage `json:"payload"`
+	IdempotencyKey string          `json:"idempotency_key"`
+}
+
+type eventResponse struct {
+	EventID    int64 `json:"event_id"`
+	Deliveries int   `json:"deliveries"`
+	Duplicate  bool  `json:"duplicate"`
+}
+
+func (s *server) acceptEvent(w http.ResponseWriter, r *http.Request) {
+	key, ok := bearerToken(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "API key is required")
+		return
+	}
+	apiKeyID, err := s.deps.Events.Authenticate(r.Context(), key)
+	if errors.Is(err, event.ErrUnauthorized) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "API key is invalid")
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request eventRequest
+	if err := decoder.Decode(&request); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "request body must be valid JSON")
+		return
+	}
+
+	result, err := s.deps.Events.Accept(r.Context(), event.Input{
+		APIKeyID:       apiKeyID,
+		Type:           request.Type,
+		Payload:        request.Payload,
+		IdempotencyKey: request.IdempotencyKey,
 	})
-	return logRequests(logger, mux)
+	var validation *event.ValidationError
+	switch {
+	case errors.As(err, &validation):
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", validation.Message)
+	case errors.Is(err, event.ErrPayloadTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "payload must not exceed 256 KB")
+	case err != nil:
+		s.internalError(w, err)
+	default:
+		status := http.StatusCreated
+		if result.Duplicate {
+			status = http.StatusOK
+		}
+		writeJSON(w, status, eventResponse{EventID: result.EventID, Deliveries: result.Deliveries, Duplicate: result.Duplicate})
+	}
+}
+
+func (s *server) internalError(w http.ResponseWriter, err error) {
+	s.deps.Logger.Error("request failed", "error", err)
+	writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+}
+
+func bearerToken(r *http.Request) (string, bool) {
+	header := r.Header.Get("Authorization")
+	token, found := strings.CutPrefix(header, "Bearer ")
+	token = strings.TrimSpace(token)
+	return token, found && token != ""
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]string{"code": code, "message": message})
 }
 
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
