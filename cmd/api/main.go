@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"hookline/internal/config"
+	"hookline/internal/event"
 	"hookline/internal/httpapi"
+	"hookline/internal/store"
 )
 
 func main() {
@@ -25,9 +27,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
 	server := &http.Server{
-		Addr:              cfg.APIAddr,
-		Handler:           httpapi.NewHandler(logger),
+		Addr: cfg.APIAddr,
+		Handler: httpapi.NewHandler(httpapi.Deps{
+			Logger: logger,
+			Events: event.NewService(db),
+			Ready:  db.Ping,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
