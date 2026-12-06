@@ -8,6 +8,8 @@ import (
 	"syscall"
 
 	"hookline/internal/config"
+	"hookline/internal/delivery"
+	"hookline/internal/store"
 )
 
 func main() {
@@ -21,7 +23,24 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	worker := delivery.NewWorker(delivery.Options{
+		Queue:       db,
+		Sender:      delivery.NewHTTPSender(cfg.DeliveryTimeout, cfg.AllowPrivateTargets),
+		Logger:      logger,
+		Concurrency: cfg.WorkerConcurrency,
+		Poll:        cfg.WorkerPollInterval,
+		LockTTL:     cfg.DeliveryLockTTL,
+		MaxAttempts: cfg.MaxAttempts,
+	})
+
 	logger.Info("worker started", "concurrency", cfg.WorkerConcurrency, "poll_interval", cfg.WorkerPollInterval)
-	<-ctx.Done()
+	worker.Run(ctx)
 	logger.Info("worker stopped")
 }
