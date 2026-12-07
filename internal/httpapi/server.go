@@ -15,9 +15,11 @@ import (
 const maxBodyBytes = event.MaxPayloadBytes + 4096
 
 type Deps struct {
-	Logger *slog.Logger
-	Events *event.Service
-	Ready  func(context.Context) error
+	Logger  *slog.Logger
+	Events  *event.Service
+	Ready   func(context.Context) error
+	Metrics http.Handler
+	OnEvent func(duplicate bool)
 }
 
 type statusRecorder struct {
@@ -36,6 +38,9 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /health/live", server.live)
 	mux.HandleFunc("GET /health/ready", server.ready)
 	mux.HandleFunc("POST /api/v1/events", server.acceptEvent)
+	if deps.Metrics != nil {
+		mux.Handle("GET /metrics", deps.Metrics)
+	}
 	return logRequests(deps.Logger, mux)
 }
 
@@ -115,6 +120,9 @@ func (s *server) acceptEvent(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, err)
 	default:
+		if s.deps.OnEvent != nil {
+			s.deps.OnEvent(result.Duplicate)
+		}
 		status := http.StatusCreated
 		if result.Duplicate {
 			status = http.StatusOK

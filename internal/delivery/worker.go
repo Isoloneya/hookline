@@ -11,6 +11,7 @@ import (
 type Options struct {
 	Queue       Queue
 	Sender      Sender
+	Observer    Observer
 	Logger      *slog.Logger
 	Concurrency int
 	Poll        time.Duration
@@ -101,6 +102,9 @@ func (w *Worker) process(ctx context.Context, job Job) {
 	if err := w.opts.Queue.Finish(finishCtx, job, result); err != nil {
 		w.opts.Logger.Error("finish failed", "delivery_id", job.DeliveryID, "error", err)
 		return
+	}
+	if w.opts.Observer != nil {
+		w.opts.Observer.ObserveAttempt(outcome, result.Status)
 	}
 	w.opts.Logger.Info("delivery attempt",
 		"delivery_id", job.DeliveryID,

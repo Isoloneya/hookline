@@ -13,6 +13,7 @@ import (
 	"hookline/internal/config"
 	"hookline/internal/event"
 	"hookline/internal/httpapi"
+	"hookline/internal/metrics"
 	"hookline/internal/store"
 )
 
@@ -34,12 +35,17 @@ func main() {
 	}
 	defer db.Close()
 
+	collector := metrics.New()
+	collector.RegisterQueue(db)
+
 	server := &http.Server{
 		Addr: cfg.APIAddr,
 		Handler: httpapi.NewHandler(httpapi.Deps{
-			Logger: logger,
-			Events: event.NewService(db),
-			Ready:  db.Ping,
+			Logger:  logger,
+			Events:  event.NewService(db),
+			Ready:   db.Ping,
+			Metrics: collector.Handler(),
+			OnEvent: collector.EventReceived,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

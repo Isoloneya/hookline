@@ -13,6 +13,7 @@ type Config struct {
 	JWTSecret           string
 	JWTTTL              time.Duration
 	APIAddr             string
+	MetricsAddr         string
 	FrontendOrigin      string
 	WorkerConcurrency   int
 	WorkerPollInterval  time.Duration
@@ -64,6 +65,7 @@ func Load(getenv func(string) string) (Config, error) {
 		JWTSecret:           text("JWT_SECRET", "", true),
 		JWTTTL:              time.Duration(number("JWT_TTL_MINUTES", 60)) * time.Minute,
 		APIAddr:             text("API_ADDR", ":8080", false),
+		MetricsAddr:         text("METRICS_ADDR", ":9091", false),
 		FrontendOrigin:      text("FRONTEND_ORIGIN", "http://localhost:5173", false),
 		WorkerConcurrency:   number("WORKER_CONCURRENCY", 4),
 		WorkerPollInterval:  duration("WORKER_POLL_INTERVAL", time.Second),

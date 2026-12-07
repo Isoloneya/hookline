@@ -49,3 +49,7 @@ type Queue interface {
 type Sender interface {
 	Send(ctx context.Context, job Job) Outcome
 }
+
+type Observer interface {
+	ObserveAttempt(outcome Outcome, status string)
+}

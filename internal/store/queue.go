@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"hookline/internal/delivery"
+	"hookline/internal/metrics"
 )
 
 var ErrLockLost = errors.New("delivery lock was lost")
@@ -48,6 +49,12 @@ func (p *Postgres) Finish(ctx context.Context, job delivery.Job, result delivery
 	return tx.Commit(ctx)
 }
 
+func (p *Postgres) QueueStats(ctx context.Context) (metrics.QueueStats, error) {
+	var stats metrics.QueueStats
+	err := p.pool.QueryRow(ctx, queueStats).Scan(&stats.Waiting, &stats.OldestWaitingSeconds, &stats.Dead)
+	return stats, err
+}
+
 func nullable(text string) *string {
 	if text == "" {
 		return nil
@@ -84,3 +91,10 @@ WHERE id = $1 AND status = 'delivering'`
 const insertAttempt = `
 INSERT INTO delivery_attempts (delivery_id, attempt_number, status_code, response_body, error, duration_ms)
 VALUES ($1, $2, $3, $4, $5, $6)`
+
+const queueStats = `
+SELECT count(*) FILTER (WHERE status IN ('pending', 'failed')),
+       COALESCE(EXTRACT(EPOCH FROM now() - min(next_attempt_at)
+           FILTER (WHERE status IN ('pending', 'failed') AND next_attempt_at <= now()))::float8, 0),
+       count(*) FILTER (WHERE status = 'dead')
+FROM deliveries`

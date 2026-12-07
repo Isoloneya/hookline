@@ -244,3 +244,28 @@ func TestRunProcessesJobsAndStopsOnCancel(t *testing.T) {
 		t.Fatal("worker did not stop")
 	}
 }
+
+type recordingObserver struct {
+	mu       sync.Mutex
+	statuses []string
+}
+
+func (o *recordingObserver) ObserveAttempt(_ Outcome, status string) {
+	o.mu.Lock()
+	o.statuses = append(o.statuses, status)
+	o.mu.Unlock()
+}
+
+func TestProcessNotifiesObserver(t *testing.T) {
+	observer := &recordingObserver{}
+	queue := &fakeQueue{done: make(chan struct{}, 3)}
+	worker := newTestWorker(queue, Outcome{StatusCode: 500}, 2)
+	worker.opts.Observer = observer
+
+	worker.process(context.Background(), Job{Attempts: 0})
+	worker.process(context.Background(), Job{Attempts: 1})
+
+	if len(observer.statuses) != 2 || observer.statuses[0] != StatusFailed || observer.statuses[1] != StatusDead {
+		t.Fatalf("unexpected statuses %v", observer.statuses)
+	}
+}
