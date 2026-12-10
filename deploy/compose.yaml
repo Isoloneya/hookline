@@ -4,6 +4,8 @@ x-app-environment: &app-environment
   ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
   API_ADDR: ":8080"
   METRICS_ADDR: ":9091"
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
 
 services:
   postgres:
@@ -81,6 +83,19 @@ services:
       args:
         TARGET: mkkey
     environment: *app-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  mkadmin:
+    profiles: ["tools"]
+    build:
+      context: ..
+      args:
+        TARGET: mkadmin
+    environment:
+      <<: *app-environment
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

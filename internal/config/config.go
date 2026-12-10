@@ -14,6 +14,7 @@ type Config struct {
 	JWTTTL              time.Duration
 	APIAddr             string
 	MetricsAddr         string
+	CookieSecure        bool
 	FrontendOrigin      string
 	WorkerConcurrency   int
 	WorkerPollInterval  time.Duration
@@ -66,6 +67,7 @@ func Load(getenv func(string) string) (Config, error) {
 		JWTTTL:              time.Duration(number("JWT_TTL_MINUTES", 60)) * time.Minute,
 		APIAddr:             text("API_ADDR", ":8080", false),
 		MetricsAddr:         text("METRICS_ADDR", ":9091", false),
+		CookieSecure:        getenv("COOKIE_SECURE") == "true",
 		FrontendOrigin:      text("FRONTEND_ORIGIN", "http://localhost:5173", false),
 		WorkerConcurrency:   number("WORKER_CONCURRENCY", 4),
 		WorkerPollInterval:  duration("WORKER_POLL_INTERVAL", time.Second),

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hookline/internal/event"
+	"hookline/internal/user"
 )
 
 const maxBodyBytes = event.MaxPayloadBytes + 4096
@@ -20,6 +21,12 @@ type Deps struct {
 	Ready   func(context.Context) error
 	Metrics http.Handler
 	OnEvent func(duplicate bool)
+
+	Users        *user.Service
+	JWTSecret    []byte
+	TokenTTL     time.Duration
+	CookieSecure bool
+	Now          func() time.Time
 }
 
 type statusRecorder struct {
@@ -34,10 +41,14 @@ func (r *statusRecorder) WriteHeader(status int) {
 
 func NewHandler(deps Deps) http.Handler {
 	server := &server{deps: deps}
+	server.limiter = newLoginLimiter(maxLoginFailures, loginFailureReset, server.now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", server.live)
 	mux.HandleFunc("GET /health/ready", server.ready)
 	mux.HandleFunc("POST /api/v1/events", server.acceptEvent)
+	if deps.Users != nil {
+		server.registerAuthRoutes(mux)
+	}
 	if deps.Metrics != nil {
 		mux.Handle("GET /metrics", deps.Metrics)
 	}
@@ -45,7 +56,8 @@ func NewHandler(deps Deps) http.Handler {
 }
 
 type server struct {
-	deps Deps
+	deps    Deps
+	limiter *loginLimiter
 }
 
 func (s *server) live(w http.ResponseWriter, _ *http.Request) {

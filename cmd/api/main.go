@@ -14,7 +14,9 @@ import (
 	"hookline/internal/event"
 	"hookline/internal/httpapi"
 	"hookline/internal/metrics"
+	"hookline/internal/password"
 	"hookline/internal/store"
+	"hookline/internal/user"
 )
 
 func main() {
@@ -38,6 +40,12 @@ func main() {
 	collector := metrics.New()
 	collector.RegisterQueue(db)
 
+	users, err := user.NewService(db, password.Bcrypt{})
+	if err != nil {
+		logger.Error("user service failed", "error", err)
+		os.Exit(1)
+	}
+
 	server := &http.Server{
 		Addr: cfg.APIAddr,
 		Handler: httpapi.NewHandler(httpapi.Deps{
@@ -46,6 +54,11 @@ func main() {
 			Ready:   db.Ping,
 			Metrics: collector.Handler(),
 			OnEvent: collector.EventReceived,
+
+			Users:        users,
+			JWTSecret:    []byte(cfg.JWTSecret),
+			TokenTTL:     cfg.JWTTTL,
+			CookieSecure: cfg.CookieSecure,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
