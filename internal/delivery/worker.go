@@ -111,7 +111,6 @@ func (w *Worker) process(ctx context.Context, job Job) {
 		"attempt", done,
 		"status", result.Status,
 		"status_code", outcome.StatusCode,
-		"error", outcome.Err,
 		"duration_ms", result.DurationMs,
 	)
 }

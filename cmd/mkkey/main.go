@@ -19,6 +19,7 @@ func main() {
 	name := flag.String("name", "local", "api key name")
 	target := flag.String("target", "", "webhook receiver URL; creates an endpoint when set")
 	types := flag.String("types", "order.paid", "comma-separated event types for the endpoint")
+	fixedSecret := flag.String("secret", "", "signing secret for the endpoint; generated when empty")
 	flag.Parse()
 
 	url := os.Getenv("DATABASE_URL")
@@ -48,11 +49,14 @@ func main() {
 		return
 	}
 
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		fail(err.Error())
+	secret := *fixedSecret
+	if secret == "" {
+		raw := make([]byte, 24)
+		if _, err := rand.Read(raw); err != nil {
+			fail(err.Error())
+		}
+		secret = "whsec_" + hex.EncodeToString(raw)
 	}
-	secret := "whsec_" + hex.EncodeToString(raw)
 	eventTypes := strings.Split(*types, ",")
 	if _, err := conn.Exec(ctx, `INSERT INTO endpoints (url, secret, event_types) VALUES ($1, $2, $3)`, *target, secret, eventTypes); err != nil {
 		fail(err.Error())

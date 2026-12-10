@@ -1,0 +1,43 @@
+groups:
+  - name: hookline
+    rules:
+      - alert: HooklineApiDown
+        expr: up{job="hookline-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Hookline API недоступний більше 1 хвилини"
+
+      - alert: HooklineWorkerDown
+        expr: up{job="hookline-worker"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Hookline worker недоступний більше 1 хвилини"
+
+      - alert: HooklineQueueBacklog
+        expr: max(hookline_oldest_pending_seconds) > 300
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Черга доставок відстає: найстаріша доставка чекає понад 5 хвилин"
+
+      - alert: HooklineDeadDeliveries
+        expr: increase(hookline_deliveries_total{status="dead"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Є доставки, що вичерпали всі спроби (dead)"
+
+      - alert: HooklineHighFailureRate
+        expr: |
+          sum(rate(hookline_delivery_attempts_total{result!="success"}[5m]))
+            / sum(rate(hookline_delivery_attempts_total[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Понад 50% спроб доставки завершуються помилкою"

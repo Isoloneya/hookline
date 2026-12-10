@@ -1,9 +1,16 @@
+x-app-environment: &app-environment
+  DATABASE_URL: ${APP_DATABASE_URL:-postgres://hookline:hookline-local-password@postgres:5432/hookline?sslmode=disable}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+  ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
+  API_ADDR: ":8080"
+  METRICS_ADDR: ":9091"
+
 services:
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: hookline
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookline-local-password}
       POSTGRES_DB: hookline
     ports:
       - "127.0.0.1:5432:5432"
@@ -15,20 +22,32 @@ services:
       timeout: 3s
       retries: 10
 
+  migrate:
+    build:
+      context: ..
+      args:
+        TARGET: migrate
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     build:
       context: ..
       args:
         TARGET: api
-    environment: &app-environment
-      DATABASE_URL: postgres://hookline:${POSTGRES_PASSWORD:?}@postgres:5432/hookline?sslmode=disable
-      JWT_SECRET: ${JWT_SECRET:?}
-      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
+    environment: *app-environment
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   worker:
     build:
@@ -37,8 +56,95 @@ services:
         TARGET: worker
     environment: *app-environment
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9091/health/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  receiver:
+    build:
+      context: ..
+      args:
+        TARGET: receiver
+    environment:
+      RECEIVER_ADDR: ":9000"
+      SIGNING_SECRET: ${RECEIVER_SECRET:-whsec_local_demo_secret}
+      FAIL_FIRST: ${FAIL_FIRST:-0}
+
+  mkkey:
+    profiles: ["tools"]
+    build:
+      context: ..
+      args:
+        TARGET: mkkey
+    environment: *app-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - api
+      - worker
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+    ports:
+      - "127.0.0.1:9093:9093"
+    configs:
+      - source: alertmanager
+        target: /etc/alertmanager/alertmanager.yml
+    volumes:
+      - alertmanager-data:/alertmanager
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+configs:
+  alertmanager:
+    content: |
+      route:
+        receiver: telegram
+        group_by: [alertname]
+        group_wait: 10s
+        group_interval: 1m
+        repeat_interval: 1h
+      receivers:
+        - name: telegram
+          telegram_configs:
+            - bot_token: ${TELEGRAM_TOKEN:-disabled}
+              chat_id: ${TELEGRAM_CHAT_ID:-0}
+              send_resolved: true
+              message: '{{ range .Alerts }}{{ .Status | toUpper }}: {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
 
 volumes:
   postgres-data:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

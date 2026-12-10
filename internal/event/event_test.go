@@ -30,11 +30,6 @@ func valid() Input {
 	return Input{APIKeyID: 1, Type: "order.paid", Payload: json.RawMessage(`{"id":1}`)}
 }
 
-func isValidation(err error) bool {
-	var v *ValidationError
-	return errors.As(err, &v)
-}
-
 func TestValidate(t *testing.T) {
 	long := valid()
 	long.IdempotencyKey = strings.Repeat("k", 129)
@@ -51,9 +46,9 @@ func TestValidate(t *testing.T) {
 		check func(error) bool
 	}{
 		{"valid", valid(), func(err error) bool { return err == nil }},
-		{"bad type", badType, isValidation},
-		{"missing payload", noPayload, isValidation},
-		{"long idempotency key", long, isValidation},
+		{"bad type", badType, func(err error) bool { var v *ValidationError; return errors.As(err, &v) }},
+		{"missing payload", noPayload, func(err error) bool { var v *ValidationError; return errors.As(err, &v) }},
+		{"long idempotency key", long, func(err error) bool { var v *ValidationError; return errors.As(err, &v) }},
 		{"payload too large", big, func(err error) bool { return errors.Is(err, ErrPayloadTooLarge) }},
 	}
 	for _, c := range cases {
@@ -63,12 +58,15 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestAuthenticateRejectsEmptyAndUnknownKeys(t *testing.T) {
-	service := NewService(&fakeStore{keys: map[string]int64{}})
-	for _, key := range []string{"", "hl_unknown"} {
-		if _, err := service.Authenticate(context.Background(), key); !errors.Is(err, ErrUnauthorized) {
-			t.Errorf("key %q: %v", key, err)
-		}
+func TestAuthenticate(t *testing.T) {
+	store := &fakeStore{keys: map[string]int64{"b66e0a2e2b2a45dd0f3e5cb37efeb72e8e7ac3c1d9c4edbfe5d4a8d9fd9a5b24": 7}}
+	service := NewService(store)
+
+	if _, err := service.Authenticate(context.Background(), ""); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("empty key: %v", err)
+	}
+	if _, err := service.Authenticate(context.Background(), "hl_unknown"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("unknown key: %v", err)
 	}
 }
 
