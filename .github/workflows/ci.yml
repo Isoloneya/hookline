@@ -5,6 +5,20 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hookline
+          POSTGRES_PASSWORD: hookline
+          POSTGRES_DB: hookline_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hookline"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -20,7 +34,9 @@ jobs:
           test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet ./...
-      - name: Test
+      - name: Test (with PostgreSQL)
+        env:
+          HOOKLINE_TEST_DATABASE_URL: postgres://hookline:hookline@localhost:5432/hookline_test?sslmode=disable
         run: go test -race ./...
       - name: Test hooklinectl
         run: python -m unittest discover -s tools/hooklinectl -v
@@ -28,3 +44,84 @@ jobs:
         run: docker build --build-arg TARGET=api -t hookline-api .
       - name: Docker build worker
         run: docker build --build-arg TARGET=worker -t hookline-worker .
+
+  contract:
+    # Запускає справжні API, воркер і приймач та звіряє відповіді з api/openapi.json.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hookline
+          POSTGRES_PASSWORD: hookline
+          POSTGRES_DB: hookline_contract
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hookline"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install checker dependencies
+        run: pip install jsonschema openapi-spec-validator
+      - name: Validate the OpenAPI document
+        run: python -c "import json; from openapi_spec_validator import validate; validate(json.load(open('api/openapi.json')))"
+      - name: Build services
+        run: |
+          mkdir bin
+          for target in api worker receiver migrate mkadmin; do go build -o bin/$target ./cmd/$target; done
+      - name: Check responses against the contract
+        env:
+          DATABASE_URL: postgres://hookline:hookline@localhost:5432/hookline_contract?sslmode=disable
+          JWT_SECRET: contract-check-secret-0123456789abcdef
+          ALLOW_PRIVATE_TARGETS: "true"
+          COOKIE_SECURE: "false"
+          API_ADDR: ":18080"
+          METRICS_ADDR: ":19091"
+          RECEIVER_ADDR: ":19100"
+          WORKER_POLL_INTERVAL: 200ms
+          ADMIN_PASSWORD: password123
+        run: |
+          bin/migrate
+          bin/mkadmin -email admin@example.com
+          bin/receiver &
+          bin/api &
+          bin/worker &
+          for attempt in $(seq 1 30); do
+            curl -sf http://127.0.0.1:18080/health/ready && break
+            sleep 1
+          done
+          python tools/contract_check.py http://127.0.0.1:18080
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Generated API types are up to date
+        run: |
+          npm run generate:api
+          git diff --exit-code src/types/api.ts
+      - name: Type check
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build

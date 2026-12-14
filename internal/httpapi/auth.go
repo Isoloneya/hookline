@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"slices"
@@ -270,7 +271,17 @@ func decodeBody(w http.ResponseWriter, r *http.Request, destination any) bool {
 		writeError(w, http.StatusBadRequest, "bad_request", "request body must be valid JSON")
 		return false
 	}
+	if !onlyOneDocument(decoder) {
+		writeError(w, http.StatusBadRequest, "bad_request", "request body must contain a single JSON document")
+		return false
+	}
 	return true
+}
+
+// onlyOneDocument повертає false, якщо після першого JSON-документа в тілі є ще дані.
+func onlyOneDocument(decoder *json.Decoder) bool {
+	var extra json.RawMessage
+	return decoder.Decode(&extra) == io.EOF
 }
 
 func clientIP(r *http.Request) string {

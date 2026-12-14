@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -78,6 +79,12 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if len(config.JWTSecret) > 0 && len(config.JWTSecret) < 32 {
 		problems = append(problems, errors.New("JWT_SECRET must be at least 32 characters"))
+	} else if strings.HasPrefix(config.JWTSecret, "change-me") {
+		problems = append(problems, errors.New("JWT_SECRET must be replaced: it still holds the placeholder from .env.example"))
+	}
+	if config.DeliveryLockTTL <= config.DeliveryTimeout {
+		// Інакше блокування спливає раніше, ніж завершується запит, і іншій воркер надішле ту саму доставку вдруге.
+		problems = append(problems, errors.New("DELIVERY_LOCK_TTL must be greater than DELIVERY_TIMEOUT"))
 	}
 	return config, errors.Join(problems...)
 }

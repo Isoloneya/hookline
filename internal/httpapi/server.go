@@ -9,6 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"hookline/internal/apikey"
+	"hookline/internal/audit"
+	"hookline/internal/delivery"
+	"hookline/internal/endpoint"
 	"hookline/internal/event"
 	"hookline/internal/user"
 )
@@ -23,6 +27,10 @@ type Deps struct {
 	OnEvent func(duplicate bool)
 
 	Users        *user.Service
+	Endpoints    *endpoint.Service
+	Deliveries   *delivery.History
+	APIKeys      *apikey.Service
+	Audit        audit.Reader
 	JWTSecret    []byte
 	TokenTTL     time.Duration
 	CookieSecure bool
@@ -48,6 +56,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/v1/events", server.acceptEvent)
 	if deps.Users != nil {
 		server.registerAuthRoutes(mux)
+		server.registerManagementRoutes(mux)
 	}
 	if deps.Metrics != nil {
 		mux.Handle("GET /metrics", deps.Metrics)
@@ -114,6 +123,10 @@ func (s *server) acceptEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, "bad_request", "request body must be valid JSON")
+		return
+	}
+	if !onlyOneDocument(decoder) {
+		writeError(w, http.StatusBadRequest, "bad_request", "request body must contain a single JSON document")
 		return
 	}
 

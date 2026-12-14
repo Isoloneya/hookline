@@ -10,7 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"hookline/internal/apikey"
 	"hookline/internal/config"
+	"hookline/internal/delivery"
+	"hookline/internal/endpoint"
 	"hookline/internal/event"
 	"hookline/internal/httpapi"
 	"hookline/internal/metrics"
@@ -56,6 +59,10 @@ func main() {
 			OnEvent: collector.EventReceived,
 
 			Users:        users,
+			Endpoints:    endpoint.NewService(db, cfg.AllowPrivateTargets),
+			Deliveries:   delivery.NewHistory(db),
+			APIKeys:      apikey.NewService(db),
+			Audit:        db,
 			JWTSecret:    []byte(cfg.JWTSecret),
 			TokenTTL:     cfg.JWTTTL,
 			CookieSecure: cfg.CookieSecure,

@@ -73,6 +73,11 @@ func (s *Service) Accept(ctx context.Context, input Input) (Result, error) {
 	return s.store.Create(ctx, input)
 }
 
+// ValidType повідомляє, чи є рядок допустимим типом події.
+func ValidType(value string) bool {
+	return typePattern.MatchString(value)
+}
+
 func Validate(input Input) error {
 	if !typePattern.MatchString(input.Type) {
 		return &ValidationError{Message: "type must be 1-100 characters: letters, digits, dot, dash or underscore"}

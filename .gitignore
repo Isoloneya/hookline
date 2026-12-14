@@ -5,6 +5,11 @@
 body.json
 dev-env.ps1
 
+# Локальні відладочні файли (curl cookie jar, тестові тіла запитів)
+cookies.txt
+login.json
+newuser.json
+
 /bin/
 *.exe
 *.test
@@ -13,6 +18,7 @@ coverage.out
 
 web/node_modules/
 web/dist/
+web/*.tsbuildinfo
 web/playwright-report/
 web/test-results/
 
